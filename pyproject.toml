@@ -20,6 +20,7 @@ dependencies = [
     "grandalf>=0.8",
     "gradio>=6.9.0",
     "streamlit>=1.57",
+    "google-genai>=3.7.0",
 ]
 
 [tool.uv]

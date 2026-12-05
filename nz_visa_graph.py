@@ -109,6 +109,46 @@ def _get_llm(temperature: float = 0.0, max_tokens: int = 700):
     return get_model(temperature=temperature, max_tokens=max_tokens)
 
 
+def gemini_key() -> str:
+    return (os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")).strip()
+
+
+def _live_nz_search(query: str) -> tuple[str, str]:
+    """Query Gemini with Google Search grounding for live NZ immigration/job data.
+
+    Returns (summary_text, status_note). Falls back gracefully on missing key or quota errors.
+    """
+    key = gemini_key()
+    if not key:
+        return "", "GEMINI_API_KEY not set — using built-in NZ visa benchmarks."
+
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=key)
+        resp = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=(
+                "Search for the latest official New Zealand Immigration (immigration.govt.nz) "
+                "rules, wage thresholds, Green List updates, or accredited employer job market "
+                f"details relevant to this query. Be concise (3-4 bullet points) and cite dates/rates:\n\n{query}"
+            ),
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())]
+            ),
+        )
+        text = (resp.text or "").strip()
+        if not text:
+            return "", "Gemini live search returned empty response; using built-in benchmarks."
+        return text, "Live data retrieved via Gemini Google Search grounding."
+    except Exception as exc:
+        msg = str(exc)
+        if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+            return "", "Gemini API quota exhausted (429) — fell back to built-in NZ visa benchmarks."
+        return "", f"Gemini live search unavailable ({type(exc).__name__}) — using built-in benchmarks."
+
+
 # ------------------------------------------------------------------- Nodes
 
 def intake_router(state: VisaAgentState) -> dict:
@@ -140,11 +180,19 @@ def intake_router(state: VisaAgentState) -> dict:
 def route_after_intake(state: VisaAgentState) -> list[str]:
     if state["intent"] == "general_qa":
         return ["fast_qa"]
-    return ["check_green_list", "check_wage_threshold", "check_employer_market"]
+    return [
+        "check_green_list",
+        "check_wage_threshold",
+        "check_employer_market",
+        "check_live_inz_policy",
+    ]
 
 
 def fast_qa(state: VisaAgentState) -> dict:
-    """Fast path for general NZ visa sponsorship Q&A."""
+    """Fast path for general NZ visa sponsorship Q&A, enriched with live Gemini Search when available."""
+    live_info, live_note = _live_nz_search(state["user_query"])
+    live_section = f"\n\nLatest live web context:\n{live_info}" if live_info else ""
+
     llm = _get_llm(temperature=0.2, max_tokens=650)
     prompt = (
         "You are an expert New Zealand Jobs & Visa Sponsorship Advisor.\n"
@@ -153,7 +201,7 @@ def fast_qa(state: VisaAgentState) -> dict:
         "Green List Tier 2 Work to Residence, Skilled Migrant Category 6-point system, Job Check).\n"
         "Remind the user to verify current settings on immigration.govt.nz.\n\n"
         f"Recent context:\n{state.get('chat_history', 'None')}\n\n"
-        f"Question: {state['user_query']}"
+        f"Question: {state['user_query']}{live_section}"
     )
     reply = llm.invoke(prompt)
     text = reply.content.strip()
@@ -166,7 +214,7 @@ def fast_qa(state: VisaAgentState) -> dict:
     return {
         "final_response": text,
         "followups": followups,
-        "trace": ["Fast Q&A: answered general NZ visa question"],
+        "trace": [f"Fast Q&A: answered general NZ visa question ({live_note})"],
     }
 
 
@@ -241,6 +289,24 @@ def check_employer_market(state: VisaAgentState) -> dict:
     return {
         "checks": [f"{matched_region} {offer_note}"],
         "trace": ["Parallel check 3: NZ employer accreditation & regional demand evaluated"],
+    }
+
+
+def check_live_inz_policy(state: VisaAgentState) -> dict:
+    """Parallel check 4: Live NZ immigration & job market search via Gemini Google Search."""
+    search_query = (
+        f"New Zealand {state['occupation']} visa sponsorship AEWV Green List "
+        f"median wage threshold {state['location']} 2026 immigration.govt.nz"
+    )
+    live_info, live_note = _live_nz_search(search_query)
+    if live_info:
+        return {
+            "checks": [f"Live INZ / Market Update (Gemini Google Search):\n{live_info}"],
+            "trace": [f"Parallel check 4: {live_note}"],
+        }
+    return {
+        "checks": [f"Live Update Status: {live_note}"],
+        "trace": [f"Parallel check 4: {live_note}"],
     }
 
 
@@ -412,6 +478,7 @@ def build_nz_visa_graph():
     builder.add_node("check_green_list", check_green_list)
     builder.add_node("check_wage_threshold", check_wage_threshold)
     builder.add_node("check_employer_market", check_employer_market)
+    builder.add_node("check_live_inz_policy", check_live_inz_policy)
     builder.add_node("draft_advisory", draft_advisory)
     builder.add_node("review_advisory", review_advisory)
     builder.add_node("gate_check", gate_check)
@@ -422,13 +489,20 @@ def build_nz_visa_graph():
     builder.add_conditional_edges(
         "intake_router",
         route_after_intake,
-        ["fast_qa", "check_green_list", "check_wage_threshold", "check_employer_market"],
+        [
+            "fast_qa",
+            "check_green_list",
+            "check_wage_threshold",
+            "check_employer_market",
+            "check_live_inz_policy",
+        ],
     )
     builder.add_edge("fast_qa", END)
 
     builder.add_edge("check_green_list", "draft_advisory")
     builder.add_edge("check_wage_threshold", "draft_advisory")
     builder.add_edge("check_employer_market", "draft_advisory")
+    builder.add_edge("check_live_inz_policy", "draft_advisory")
 
     builder.add_edge("draft_advisory", "review_advisory")
     builder.add_conditional_edges(

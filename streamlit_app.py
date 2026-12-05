@@ -18,7 +18,7 @@ from langgraph.types import Command
 def _sync_secrets_to_env() -> None:
     """Load Streamlit Cloud secrets into os.environ when available."""
     try:
-        for key in ("GROQ_API_KEY", "DEEPSEEK_API_KEY"):
+        for key in ("GROQ_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
             val = st.secrets.get(key, "")
             if isinstance(val, str) and val.strip():
                 os.environ[key] = val.strip()
@@ -31,6 +31,7 @@ _sync_secrets_to_env()
 
 from nz_visa_graph import (  # noqa: E402
     build_nz_visa_graph,
+    gemini_key,
     make_initial_state,
     provider_status,
 )
@@ -50,6 +51,7 @@ NODE_LABELS: dict[str, str] = {
     "check_green_list": "Checking Green List Tier 1 / Tier 2 & ANZSCO",
     "check_wage_threshold": "Checking NZD median wage & thresholds",
     "check_employer_market": "Checking Accredited Employer & regional demand",
+    "check_live_inz_policy": "Fetching live NZ immigration updates (Gemini Search)",
     "draft_advisory": "Drafting tailored NZ visa advisory",
     "review_advisory": "Self-reviewing accuracy & completeness",
     "gate_check": "Checking human-approval gate",
@@ -169,6 +171,11 @@ with st.sidebar:
         st.badge("No API key", icon=":material/warning:", color="red")
     else:
         st.badge(f"Model: {provider}", icon=":material/bolt:", color="green")
+
+    if gemini_key():
+        st.badge("Live data: Gemini Search", icon=":material/travel_explore:", color="blue")
+    else:
+        st.badge("Live data: Off (built-in)", icon=":material/database:", color="gray")
 
     st.button(
         "New chat",
