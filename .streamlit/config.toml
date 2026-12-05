@@ -1,0 +1,23 @@
+[theme]
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseRadius = "0.5rem"
+paddingTop = "1.5rem"
+paddingBottom = "2rem"
+
+[theme.light]
+primaryColor = "#0F766E"
+linkColor = "#0F766E"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F7F6"
+textColor = "#111827"
+borderColor = "#D1D5DB"
+
+[theme.dark]
+primaryColor = "#0D9488"
+linkColor = "#2DD4BF"
+backgroundColor = "#0B1114"
+secondaryBackgroundColor = "#131D21"
+textColor = "#F3F4F6"
+borderColor = "#26343B"

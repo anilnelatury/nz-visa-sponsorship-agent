@@ -1,0 +1,13 @@
+# Environments & secrets
+.env
+.venv/
+venv/
+.streamlit/secrets.toml
+
+# Python caches & local DBs
+__pycache__/
+*.py[cod]
+*.sqlite
+*.db
+.pytest_cache/
+.mypy_cache/
