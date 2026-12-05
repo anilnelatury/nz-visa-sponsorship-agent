@@ -12,8 +12,10 @@ Combines all LangGraph patterns from Mission 6 into a domain-specific agent:
 
 from __future__ import annotations
 
+import json
 import operator
 import os
+import urllib.request
 from typing import Annotated, Literal
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -109,18 +111,67 @@ def _get_llm(temperature: float = 0.0, max_tokens: int = 700):
     return get_model(temperature=temperature, max_tokens=max_tokens)
 
 
+def serper_key() -> str:
+    return os.getenv("SERPER_API_KEY", "").strip()
+
+
 def gemini_key() -> str:
     return (os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")).strip()
 
 
-def _live_nz_search(query: str) -> tuple[str, str]:
-    """Query Gemini with Google Search grounding for live NZ immigration/job data.
+def live_search_provider() -> str:
+    if serper_key():
+        return "Serper"
+    if gemini_key():
+        return "Gemini"
+    return "none"
 
-    Returns (summary_text, status_note). Falls back gracefully on missing key or quota errors.
+
+def _serper_search(query: str, num: int = 4) -> str:
+    """Run a live Google Search in NZ region via Serper.dev."""
+    req = urllib.request.Request(
+        "https://google.serper.dev/search",
+        data=json.dumps({"q": query, "gl": "nz", "num": num}).encode("utf-8"),
+        headers={"X-API-KEY": serper_key(), "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    lines: list[str] = []
+    if ab := data.get("answerBox"):
+        ans = ab.get("answer") or ab.get("snippet")
+        if ans:
+            lines.append(f"- **Direct answer**: {ans}")
+
+    for item in data.get("organic", [])[:num]:
+        title = item.get("title", "Source")
+        snippet = item.get("snippet", "")
+        link = item.get("link", "")
+        lines.append(f"- [{title}]({link}): {snippet}")
+
+    return "\n".join(lines)
+
+
+def _live_nz_search(query: str) -> tuple[str, str]:
+    """Fetch live NZ immigration/job data via Serper (primary) or Gemini (fallback).
+
+    Returns (summary_text, status_note). Falls back gracefully on missing keys or errors.
     """
+    if serper_key():
+        try:
+            text = _serper_search(query)
+            if text:
+                return text, "Live data retrieved via Serper Google Search (NZ)."
+        except Exception as exc:
+            serper_err = f"Serper search error ({type(exc).__name__})"
+            if not gemini_key():
+                return "", f"{serper_err} — using built-in benchmarks."
+        else:
+            return "", "Serper returned no results — using built-in benchmarks."
+
     key = gemini_key()
     if not key:
-        return "", "GEMINI_API_KEY not set — using built-in NZ visa benchmarks."
+        return "", "No live search key set — using built-in NZ visa benchmarks."
 
     try:
         from google import genai
@@ -301,7 +352,7 @@ def check_live_inz_policy(state: VisaAgentState) -> dict:
     live_info, live_note = _live_nz_search(search_query)
     if live_info:
         return {
-            "checks": [f"Live INZ / Market Update (Gemini Google Search):\n{live_info}"],
+            "checks": [f"Live INZ / Market Update (Web Search):\n{live_info}"],
             "trace": [f"Parallel check 4: {live_note}"],
         }
     return {
